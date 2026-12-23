@@ -31,6 +31,7 @@ li.on{outline:2px solid var(--gold)}
 #fold{margin-bottom:8px;padding:6px 14px}
 .timer{display:flex;align-items:center;gap:6px;color:var(--soft)}
 #timer{width:76px;text-align:center;background:var(--card);border:0;border-radius:999px;padding:8px}
+#status{color:var(--soft);font-size:13px;margin-bottom:8px}
 #more{display:block;margin:12px auto}
 footer{position:fixed;left:0;right:0;bottom:0;background:#1b1f48f2;border-top:1px solid #454a85;padding:12px 16px calc(12px + env(safe-area-inset-bottom));text-align:center}
 #now{font-weight:700;margin-bottom:8px}
@@ -66,6 +67,7 @@ select{background:var(--card);border:0;border-radius:999px;padding:8px 12px}
 <button id="fold" hidden>▾ Hide video</button>
 <div id="video"></div>
 <div id="now">Tap a song to play 🎵</div>
+<div id="status" role="status"></div>
 <div class="controls">
 <button id="toggle">▶ Play</button>
 <button id="next">⏭ Next</button>
@@ -196,7 +198,7 @@ function sample(inst,midi){
   const key=inst+"/"+NAMES[midi%12]+(Math.floor(midi/12)-1);
   return cache[key]||(cache[key]=fetch("https://gleitz.github.io/midi-js-soundfonts/FluidR3_GM/"+key.replace("/","-mp3/")+".mp3")
     .then(r=>{if(!r.ok)throw r.status;return r.arrayBuffer()})
-    .then(b=>new Promise((ok,no)=>new OfflineAudioContext(1,1,22050).decodeAudioData(b,ok,no)))
+    .then(b=>new Promise((ok,no)=>new (window.OfflineAudioContext||window.webkitOfflineAudioContext)(1,1,22050).decodeAudioData(b,ok,no)))
     .then(a=>a.getChannelData(0))
     .catch(e=>{delete cache[key];throw e}));
 }
@@ -233,7 +235,8 @@ async function render(song){
   view.setUint32(24,rate,true);view.setUint32(28,rate*2,true);view.setUint16(32,2,true);view.setUint16(34,16,true);
   str(36,"data");view.setUint32(40,data.length*2,true);
   data.forEach((v,i)=>view.setInt16(44+i*2,Math.max(-1,Math.min(1,v))*32767,true));
-  return new Blob([view],{type:"audio/wav"});
+  const blob=new Blob([view],{type:"audio/wav"});blob.harp=real;
+  return blob;
 }
 
 const $=id=>document.getElementById(id);
@@ -270,6 +273,12 @@ function draw(){
   $("empty").hidden=list.length>0;
   $("empty").textContent=tab==="fav"&&!$("search").value?"No favourites yet. Tap a ♡ to save one.":"No songs found.";
 }
+let sound="";
+function showStatus(){
+  const left=Math.max(0,Math.ceil((endsAt-Date.now())/1000));
+  const time=endsAt?"⏱ stops in "+Math.floor(left/60)+":"+String(left%60).padStart(2,"0"):"⏱ timer off";
+  $("status").textContent=(current&&current.yt?"":sound?sound+" · ":"")+time;
+}
 function startTimer(){
   clearInterval(tick);
   const min=Math.min(180,Math.max(0,+$("timer").value||0));
@@ -277,11 +286,13 @@ function startTimer(){
   endsAt=min?Date.now()+min*60000:0;
   audio.volume=1;
   if(min)tick=setInterval(checkTimer,1000);
+  showStatus();
 }
 function checkTimer(){
+  showStatus();
   if(!endsAt||(audio.paused&&!$("video").firstChild))return;
   const left=endsAt-Date.now();
-  if(left<=0){audio.pause();stopVideo();audio.volume=1;endsAt=0;clearInterval(tick)}
+  if(left<=0){audio.pause();stopVideo();audio.volume=1;endsAt=0;clearInterval(tick);showStatus()}
   else if(left<30000)audio.volume=left/30000;
 }
 // Folding pauses the video, because YouTube may not play while its player is hidden
@@ -321,6 +332,7 @@ async function play(s){
     if(current!==s)return;
     url=URL.createObjectURL(blob);
     audio.src=url;
+    sound=blob.harp?"🎵 Harp":"Harp didn't load, using basic sound";
     audio.play().catch(()=>{$("now").textContent=s.name+" (tap ▶ Play)"});
     if("mediaSession" in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:s.name,artist:"Lullaby Garden"});
   }
@@ -358,7 +370,8 @@ $("add").onsubmit=e=>{
   songs.unshift(video(m[1],name));
   $("add").reset();$("msg").textContent="Added!";draw();
 };
-$("timer").onchange=startTimer;
+$("timer").oninput=startTimer;
+document.onvisibilitychange=checkTimer;
 audio.onplay=()=>$("toggle").textContent="⏸ Pause";
 audio.onpause=()=>$("toggle").textContent="▶ Play";
 audio.onended=next;
